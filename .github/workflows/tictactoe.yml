@@ -1,0 +1,73 @@
+name: CS50AI Tic Tac Toe
+on:
+  push:
+    branches: [edidada/tictactoe]
+  workflow_dispatch:
+jobs:
+  game:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install check50==3.5.1 lib50==3.2.3
+      - name: Original official checker
+        working-directory: tictactoe
+        run: |
+          set -o pipefail
+          mkdir ../results
+          check50 --dev . --output json 2>&1 | tee ../results/check50.json
+      - name: Exhaustive reachable-state independent minimax oracle
+        working-directory: tictactoe
+        shell: python
+        run: |
+          import sys, json
+          from pathlib import Path
+          from functools import lru_cache
+          sys.path.insert(0, str(Path.cwd()))
+          import tictactoe as game
+          lines = [(0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6)]
+          states = set()
+          def outcome(state):
+              for a,b,c in lines:
+                  if state[a] != '.' and state[a] == state[b] == state[c]:
+                      return 1 if state[a] == 'X' else -1
+              return 0 if '.' not in state else None
+          @lru_cache(None)
+          def oracle(state):
+              states.add(state)
+              value = outcome(state)
+              if value is not None: return value
+              turn = 'X' if state.count('X') == state.count('O') else 'O'
+              values = [oracle(state[:i]+turn+state[i+1:]) for i,c in enumerate(state) if c == '.']
+              return max(values) if turn == 'X' else min(values)
+          assert oracle('.'*9) == 0
+          for state in list(states):
+              board = [[None if c == '.' else c for c in state[i:i+3]] for i in (0,3,6)]
+              original = [row[:] for row in board]
+              terminal = outcome(state) is not None
+              assert game.terminal(board) == terminal
+              move = game.minimax(board)
+              assert board == original
+              if terminal:
+                  assert move is None and game.utility(board) == outcome(state)
+                  continue
+              turn = 'X' if state.count('X') == state.count('O') else 'O'
+              assert game.player(board) == turn
+              expected = {(i//3,i%3) for i,c in enumerate(state) if c == '.'}
+              assert game.actions(board) == expected and move in expected
+              i = move[0]*3+move[1]
+              successor = state[:i]+turn+state[i+1:]
+              assert oracle(successor) == oracle(state), (state,move)
+              updated = game.result(board,move)
+              assert board == original and updated is not board
+              assert ''.join(c or '.' for row in updated for c in row) == successor
+          assert len(states) == 5478
+          Path('../results/exhaustive.json').write_text(json.dumps({'reachableStates':len(states),'initialValue':0,'status':'passed'}))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tictactoe-results
+          path: results/
