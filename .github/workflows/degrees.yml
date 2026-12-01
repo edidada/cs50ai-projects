@@ -1,0 +1,53 @@
+name: CS50AI Degrees
+on:
+  push:
+    branches: [edidada/degrees]
+  workflow_dispatch:
+jobs:
+  search:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exhaustive independent small-dataset shortest-path oracle
+        working-directory: degrees
+        shell: python
+        run: |
+          import importlib.util, json
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location('solution', 'degrees.py')
+          solution = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(solution)
+          solution.load_data('small')
+          ids = list(solution.people)
+          distance = {(a,b): (0 if a == b else float('inf')) for a in ids for b in ids}
+          for movie in solution.movies.values():
+              for a in movie['stars']:
+                  for b in movie['stars']:
+                      if a != b: distance[a,b] = 1
+          for k in ids:
+              for a in ids:
+                  for b in ids:
+                      distance[a,b] = min(distance[a,b], distance[a,k]+distance[k,b])
+          for a in ids:
+              for b in ids:
+                  path = solution.shortest_path(a,b)
+                  expected = distance[a,b]
+                  if expected == float('inf'):
+                      assert path is None, (a,b,path)
+                      continue
+                  assert len(path) == expected, (a,b,path,expected)
+                  previous = a
+                  for movie, person in path:
+                      assert previous in solution.movies[movie]['stars'] and person in solution.movies[movie]['stars']
+                      previous = person
+                  assert previous == b
+          Path('../results').mkdir()
+          Path('../results/oracle.json').write_text(json.dumps({'actors':len(ids),'pairs':len(ids)**2,'status':'passed'}))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: degrees-results
+          path: results/
