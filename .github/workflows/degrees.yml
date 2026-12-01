@@ -52,8 +52,9 @@ jobs:
       - name: Original official checks without submission
         working-directory: degrees
         run: |
-          python -m pip freeze > ../results/environment.txt
-          check50 --local . --output json > ../results/check50.json
+          set -o pipefail
+          python -m pip freeze | tee ../results/environment.txt
+          check50 --local . --output json 2>&1 | tee ../results/check50.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
