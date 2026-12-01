@@ -81,7 +81,12 @@ jobs:
           records = []
           for source_name, target_name in [('Emma Watson','Jennifer Lawrence'), ('Tom Hanks','Kevin Bacon')]:
               source = degrees.person_id_for_name(source_name)
-              target = degrees.person_id_for_name(target_name)
+              if target_name == 'Kevin Bacon':
+                  matches = [actor for actor in degrees.names[target_name.lower()] if degrees.people[actor]['birth'] == '1958']
+                  assert len(matches) == 1
+                  target = matches[0]
+              else:
+                  target = degrees.person_id_for_name(target_name)
               assert source and target
               # Independent movie-centric reverse layer expansion; no solution neighbor helper.
               layer, visited, seen_movies, distance = {target}, {target}, set(), 0
