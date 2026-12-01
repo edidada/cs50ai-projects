@@ -6,6 +6,7 @@ on:
 jobs:
   search:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -55,6 +56,56 @@ jobs:
           set -o pipefail
           python -m pip freeze | tee ../results/environment.txt
           check50 --dev . --output json 2>&1 | tee ../results/check50.json
+      - name: Original interactive command line
+        working-directory: degrees
+        run: |
+          set -o pipefail
+          printf 'Kevin Bacon\nTom Cruise\n' | python degrees.py small | tee ../results/cli.txt
+          grep -q '1 degrees of separation.' ../results/cli.txt
+          grep -q 'Kevin Bacon and Tom Cruise starred in' ../results/cli.txt
+      - name: Download complete official distribution
+        run: |
+          curl -fL --retry 2 --connect-timeout 30 --max-time 600 https://cdn.cs50.net/ai/2023/x/projects/0/degrees.zip -o /tmp/degrees.zip
+          sha256sum /tmp/degrees.zip | tee results/distribution-sha256.txt
+          unzip -t /tmp/degrees.zip > results/distribution-crc.txt
+          unzip -q /tmp/degrees.zip -d /tmp/degrees-distribution
+      - name: Full large dataset paths and independent reverse-layer distances
+        working-directory: degrees
+        shell: python
+        run: |
+          import sys, json
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd()))
+          import degrees
+          degrees.load_data('/tmp/degrees-distribution/degrees/large')
+          records = []
+          for source_name, target_name in [('Emma Watson','Jennifer Lawrence'), ('Tom Hanks','Kevin Bacon')]:
+              source = degrees.person_id_for_name(source_name)
+              target = degrees.person_id_for_name(target_name)
+              assert source and target
+              # Independent movie-centric reverse layer expansion; no solution neighbor helper.
+              layer, visited, seen_movies, distance = {target}, {target}, set(), 0
+              while source not in layer:
+                  next_layer = set()
+                  for actor in layer:
+                      for movie in degrees.people[actor]['movies'] - seen_movies:
+                          seen_movies.add(movie)
+                          next_layer.update(degrees.movies[movie]['stars'] - visited)
+                  assert next_layer, (source_name,target_name)
+                  visited.update(next_layer)
+                  layer = next_layer
+                  distance += 1
+              path = degrees.shortest_path(source,target)
+              assert len(path) == distance
+              previous = source
+              for movie, actor in path:
+                  assert previous in degrees.movies[movie]['stars'] and actor in degrees.movies[movie]['stars']
+                  previous = actor
+              assert previous == target
+              records.append({'source':source_name,'target':target_name,'distance':distance,'path':path})
+          result = {'people':len(degrees.people),'movies':len(degrees.movies),'queries':records,'status':'passed'}
+          Path('../results/large.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
       - uses: actions/upload-artifact@v4
         if: always()
         with:
