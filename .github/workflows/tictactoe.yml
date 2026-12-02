@@ -92,9 +92,12 @@ jobs:
           time.sleep(1)
           offset_x = offset_y = 0
           def capture(name):
-              destination = output / name
+              capture.counter += 1
+              destination = output / f'{capture.counter:03d}-{name}'
               subprocess.run(['scrot', str(destination)],check=True)
+              capture.last_file = destination.name
               return Image.open(destination).convert('RGB')
+          capture.counter = 0
           def count_marks(image):
               count = 0
               for row in range(3):
@@ -144,7 +147,7 @@ jobs:
                           assert time.monotonic() < deadline, (role,marks)
                           assert process.poll() is None
                           time.sleep(.5)
-                      records.append({'role':role,'visibleMarks':marks,'status':'passed'})
+                      records.append({'role':role,'visibleMarks':marks,'screenshot':capture.last_file,'status':'passed'})
                   finally:
                       process.terminate()
                       process.wait(timeout=5)
