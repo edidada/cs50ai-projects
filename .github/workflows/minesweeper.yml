@@ -65,6 +65,87 @@ jobs:
           sentence.mark_mine(a); sentence.mark_mine(a)
           assert sentence.count == 0 and sentence.known_safes() == {b}
           Path('../results/soundness.json').write_text(json.dumps({'boards':boards,'observations':observations,'subsetChain':'passed','status':'passed'}))
+      - name: Install original GUI runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth scrot openbox xdotool x11-utils
+          python -m pip install pygame==2.6.1 pyautogui==0.9.54 pillow==11.1.0
+      - name: Original GUI human move, safe AI move and reset
+        working-directory: minesweeper
+        env:
+          SDL_VIDEODRIVER: x11
+          SDL_AUDIODRIVER: dummy
+          SDL_RENDER_DRIVER: software
+          SDL_FRAMEBUFFER_ACCELERATION: '0'
+          SDL_VIDEO_WINDOW_POS: 0,0
+          XDG_SESSION_TYPE: x11
+        run: |
+          xvfb-run -a -s '-screen 0 800x600x24' python - <<'PY'
+          import subprocess, sys, time, re, json
+          from pathlib import Path
+          import pyautogui as mouse
+          from PIL import Image
+          output = Path('../results')
+          manager = subprocess.Popen(['openbox'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          time.sleep(1)
+          log = (output/'gui.log').open('w')
+          launcher = "import pygame, random, runpy; random.seed(0); runpy.run_path('runner.py',run_name='__main__')"
+          process = subprocess.Popen([sys.executable,'-u','-c',launcher],stdout=log,stderr=subprocess.STDOUT)
+          sequence = 0
+          records = []
+          try:
+              deadline = time.monotonic()+20
+              window = None
+              while window is None:
+                  assert process.poll() is None
+                  for candidate in subprocess.run(['xdotool','search','--onlyvisible','--name','.*'],capture_output=True,text=True).stdout.splitlines():
+                      info = subprocess.run(['xdotool','getwindowgeometry','--shell',candidate],capture_output=True,text=True)
+                      if info.returncode: continue
+                      values = dict(line.split('=',1) for line in info.stdout.splitlines())
+                      if values.get('WIDTH') == '600' and values.get('HEIGHT') == '400': window=candidate; break
+                  assert time.monotonic()<deadline
+                  time.sleep(.2)
+              info = subprocess.check_output(['xwininfo','-id',window],text=True)
+              x=int(re.search(r'Absolute upper-left X:\s*(-?\d+)',info)[1])
+              y=int(re.search(r'Absolute upper-left Y:\s*(-?\d+)',info)[1])
+              def capture(label):
+                  global sequence
+                  sequence += 1
+                  path = output/f'{sequence:03d}-{label}.png'
+                  subprocess.run(['scrot',str(path)],check=True)
+                  return Image.open(path).convert('RGB'),path.name
+              def click(px,py):
+                  mouse.moveTo(x+px,y+py); mouse.mouseDown(); time.sleep(.1); mouse.mouseUp()
+                  mouse.moveTo(x+590,y+390)
+              def expect_revealed(count,label):
+                  deadline=time.monotonic()+15
+                  while True:
+                      image,name=capture(label)
+                      revealed=0
+                      for row in range(8):
+                          for col in range(8):
+                              region=image.crop((x+32+45*col,y+32+45*row,x+53+45*col,y+53+45*row))
+                              revealed += sum(max(pixel)<80 for pixel in region.getdata())>8
+                      if revealed==count:
+                          records.append({'phase':label,'revealed':count,'screenshot':name}); return
+                      assert time.monotonic()<deadline,(label,revealed)
+                      assert process.poll() is None
+                      time.sleep(.3)
+              time.sleep(1)
+              capture('instructions')
+              click(300,325); time.sleep(.5)
+              expect_revealed(0,'board')
+              click(42,42)
+              expect_revealed(1,'human')
+              click(500,108)
+              expect_revealed(2,'ai')
+              click(500,178); time.sleep(.3)
+              expect_revealed(0,'reset')
+          finally:
+              process.terminate(); process.wait(timeout=5); log.close()
+          assert 'AI making safe move.' in (output/'gui.log').read_text()
+          (output/'gui.json').write_text(json.dumps({'seed':0,'records':records,'status':'passed'},indent=2))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
