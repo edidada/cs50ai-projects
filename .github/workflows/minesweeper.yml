@@ -65,6 +65,52 @@ jobs:
           sentence.mark_mine(a); sentence.mark_mine(a)
           assert sentence.count == 0 and sentence.known_safes() == {b}
           Path('../results/soundness.json').write_text(json.dumps({'boards':boards,'observations':observations,'subsetChain':'passed','status':'passed'}))
+      - name: Full 8x8 games with observable clues only
+        working-directory: minesweeper
+        shell: python
+        run: |
+          import sys, random, json
+          from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()))
+          from minesweeper import Minesweeper, MinesweeperAI
+          records = []
+          total_safe = total_random = 0
+          for seed in range(128):
+              random.seed(seed)
+              game, ai = Minesweeper(), MinesweeperAI()
+              safe_steps = random_steps = 0
+              for step in range(64):
+                  assert ai.mines <= game.mines and not ai.safes & game.mines
+                  move = ai.make_safe_move()
+                  inferred = move is not None
+                  if inferred:
+                      safe_steps += 1
+                      assert not game.is_mine(move), ('unsafe inference',seed,move)
+                  else:
+                      move = ai.make_random_move()
+                      random_steps += 1
+                  assert move is not None and move not in ai.moves_made and move not in ai.mines
+                  if game.is_mine(move):
+                      assert not inferred
+                      outcome = 'random-mine'
+                      break
+                  # Truth is used only to check soundness; the agent receives this public clue.
+                  ai.add_knowledge(move,game.nearby_mines(move))
+                  assert ai.mines <= game.mines and not ai.safes & game.mines
+                  for sentence in ai.knowledge:
+                      assert len(sentence.cells & game.mines) == sentence.count
+                  if len(ai.moves_made) == 56:
+                      outcome = 'all-safe-revealed'
+                      break
+              else:
+                  raise AssertionError(('game did not terminate',seed))
+              records.append({'seed':seed,'outcome':outcome,'revealed':len(ai.moves_made),'inferredSafeMoves':safe_steps,'randomMoves':random_steps})
+              total_safe += safe_steps
+              total_random += random_steps
+          assert total_safe > 0 and len(records) == 128
+          result = {'games':128,'wins':sum(r['outcome']=='all-safe-revealed' for r in records),'inferredSafeMoves':total_safe,'randomMoves':total_random,'records':records,'status':'passed'}
+          Path('../results/full-games.json').write_text(json.dumps(result,indent=2))
+          print({key:value for key,value in result.items() if key!='records'})
       - name: Install original GUI runtime
         run: |
           sudo apt-get update
