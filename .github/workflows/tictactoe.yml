@@ -106,9 +106,21 @@ jobs:
                   try:
                       time.sleep(2)
                       assert process.poll() is None
-                      window = subprocess.check_output(['xdotool','search','--pid',str(process.pid)],text=True).splitlines()[-1]
-                      geometry = subprocess.check_output(['xdotool','getwindowgeometry','--shell',window],text=True)
-                      values = dict(line.split('=',1) for line in geometry.splitlines())
+                      deadline = time.monotonic()+20
+                      values = None
+                      while values is None and time.monotonic() < deadline:
+                          candidates = subprocess.run(['xdotool','search','--onlyvisible','--name','.*'],capture_output=True,text=True).stdout.splitlines()
+                          for window in candidates:
+                              geometry = subprocess.run(['xdotool','getwindowgeometry','--shell',window],capture_output=True,text=True)
+                              if geometry.returncode: continue
+                              candidate = dict(line.split('=',1) for line in geometry.stdout.splitlines())
+                              if candidate.get('WIDTH') == '600' and candidate.get('HEIGHT') == '400':
+                                  values = candidate
+                                  break
+                          if values is None: time.sleep(.5)
+                      (output/f'windows-{role}.txt').write_text(subprocess.run(['xwininfo','-root','-tree'],capture_output=True,text=True).stdout)
+                      capture(f'gui-{role}-startup.png')
+                      assert values is not None, 'No visible 600x400 game window'
                       offset_x, offset_y = int(values['X']), int(values['Y'])
                       menu = capture(f'gui-{role}-menu.png')
                       assert sum(min(pixel)>150 for pixel in menu.getdata()) > 1000, 'Menu was not visible'
