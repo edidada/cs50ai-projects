@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install check50==3.5.1 lib50==3.2.3
+      - run: python -m pip install check50==3.5.1 lib50==3.2.3 pexpect==4.9.0
       - name: Original official checker
         working-directory: nim
         run: |
@@ -69,6 +69,41 @@ jobs:
                       game.move(action)
                   wins[side] += game.winner==side
           Path('../results/learning.json').write_text(json.dumps({'trainingGames':10000,'qEntries':len(table),'qFormulaCases':1000,'epsilonNonGreedyFraction':deviations/10000,'winningStates':considered,'optimalGreedyStates':optimal,'randomOpponentGamesPerSide':100,'winsBySide':wins,'status':'passed'},indent=2))
+      - name: Original play.py full training and real terminal interaction
+        working-directory: nim
+        shell: python
+        run: |
+          import sys, json
+          from pathlib import Path
+          import pexpect
+          output = Path('../results')
+          piles = [1,3,5,7]
+          turns = 0
+          with (output/'interactive.log').open('w') as log:
+              child = pexpect.spawn(sys.executable,['-u','-c',"import random, runpy; random.seed(1203); runpy.run_path('play.py', run_name='__main__')"],encoding='utf-8',timeout=90)
+              child.logfile = log
+              try:
+                  while True:
+                      event = child.expect([r'Pile ([0-3]): (\d+)', 'Choose Pile: ', 'Choose Count: ', 'GAME OVER'])
+                      if event == 0:
+                          piles[int(child.match[1])] = int(child.match[2])
+                      elif event == 1:
+                          child.sendline(str(next(index for index,size in enumerate(piles) if size)))
+                          turns += 1
+                      elif event == 2:
+                          child.sendline('1')
+                      else:
+                          child.expect(r'Winner is (Human|AI)')
+                          winner = child.match[1]
+                          child.expect(pexpect.EOF)
+                          break
+              finally:
+                  child.close(force=True)
+          assert child.exitstatus == 0 and turns > 0
+          text = (output/'interactive.log').read_text()
+          assert 'Playing training game 10000' in text and 'AI chose to take' in text
+          assert 'Invalid move' not in text
+          (output/'interactive.json').write_text(json.dumps({'humanTurns':turns,'winner':winner,'originalTrainingGames':10000,'status':'passed'}))
       - uses: actions/upload-artifact@v4
         if: always()
         with:
