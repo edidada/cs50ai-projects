@@ -1,0 +1,82 @@
+name: CS50AI Heredity
+on:
+  push:
+    branches: [edidada/heredity]
+  workflow_dispatch:
+jobs:
+  inference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install check50==3.5.1 lib50==3.2.3
+      - name: Original checks and full original CSV command lines
+        working-directory: heredity
+        run: |
+          set -o pipefail
+          mkdir ../results
+          check50 --dev . --output json 2>&1 | tee ../results/check50.json
+          for family in data/*.csv; do
+            python heredity.py "$family" | tee "../results/$(basename "$family").txt"
+          done
+      - name: Independent allele-choice and mutation enumeration
+        working-directory: heredity
+        shell: python
+        run: |
+          import sys, itertools, math, json
+          from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()))
+          import heredity as solution
+          names = ('mother','father','child')
+          people = {name:{'mother':None,'father':None,'trait':None} for name in names}
+          people['child'].update(mother='mother',father='father')
+          alleles = {0:(0,0),1:(0,1),2:(1,1)}
+          comparisons = 0
+          maximum = 0
+          for mutation in (0,.01,.2,.5,1):
+              solution.PROBS['mutation'] = mutation
+              child = {}
+              for mother,father in itertools.product(range(3),repeat=2):
+                  mass = [0.,0.,0.]
+                  for maternal,paternal in itertools.product(alleles[mother],alleles[father]):
+                      for flip_m,flip_f in itertools.product((False,True),repeat=2):
+                          count = (maternal ^ flip_m)+(paternal ^ flip_f)
+                          mass[count] += .25*(mutation if flip_m else 1-mutation)*(mutation if flip_f else 1-mutation)
+                  child[mother,father] = mass
+              posterior = {name:{'gene':dict.fromkeys((0,1,2),0.),'trait':dict.fromkeys((False,True),0.)} for name in names}
+              total = 0
+              for genes in itertools.product(range(3),repeat=3):
+                  one = {n for n,g in zip(names,genes) if g==1}
+                  two = {n for n,g in zip(names,genes) if g==2}
+                  for traits in itertools.product((False,True),repeat=3):
+                      have = {n for n,t in zip(names,traits) if t}
+                      reference = solution.PROBS['gene'][genes[0]]*solution.PROBS['gene'][genes[1]]*child[genes[0],genes[1]][genes[2]]
+                      reference *= math.prod(solution.PROBS['trait'][g][t] for g,t in zip(genes,traits))
+                      actual = solution.joint_probability(people,one,two,have)
+                      maximum = max(maximum,abs(actual-reference))
+                      assert math.isclose(actual,reference,rel_tol=1e-12,abs_tol=1e-15)
+                      before = {n:{k:v.copy() for k,v in fields.items()} for n,fields in posterior.items()}
+                      solution.update(posterior,one,two,have,actual)
+                      for name,g,t in zip(names,genes,traits):
+                          for category,selected in (('gene',g),('trait',t)):
+                              for key,value in posterior[name][category].items():
+                                  assert math.isclose(value,before[name][category][key]+(actual if key==selected else 0),abs_tol=1e-15)
+                      total += actual
+                      comparisons += 1
+              assert math.isclose(total,1,abs_tol=1e-12)
+              solution.normalize(posterior)
+              for fields in posterior.values():
+                  for distribution in fields.values():
+                      assert math.isclose(sum(distribution.values()),1,abs_tol=1e-12)
+              for name in names[:2]:
+                  for copies in range(3):
+                      assert math.isclose(posterior[name]['gene'][copies],solution.PROBS['gene'][copies],abs_tol=1e-12)
+          Path('../results/independent.json').write_text(json.dumps({'jointStates':comparisons,'mutationRates':[0,.01,.2,.5,1],'maxAbsoluteError':maximum,'status':'passed'}))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heredity-results
+          path: results/
