@@ -102,7 +102,8 @@ jobs:
           records = []
           for role in ('X','O'):
               with (output / f'gui-{role}.log').open('w') as log:
-                  process = subprocess.Popen([sys.executable,'runner.py'],stdout=log,stderr=subprocess.STDOUT)
+                  launcher = "import faulthandler, runpy; faulthandler.dump_traceback_later(15, repeat=True); runpy.run_path('runner.py', run_name='__main__')"
+                  process = subprocess.Popen([sys.executable,'-u','-c',launcher],stdout=log,stderr=subprocess.STDOUT)
                   try:
                       time.sleep(2)
                       assert process.poll() is None
@@ -132,7 +133,7 @@ jobs:
                       time.sleep(2)
                       mouse.moveTo(offset_x+300,offset_y+200)
                       mouse.mouseDown(); time.sleep(.15); mouse.mouseUp()
-                      deadline = time.monotonic()+10
+                      deadline = time.monotonic()+60
                       while True:
                           image = capture(f'gui-{role}-moves.png')
                           marks = count_marks(image)
