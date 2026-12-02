@@ -80,7 +80,7 @@ jobs:
           XDG_SESSION_TYPE: x11
         run: |
           xvfb-run -a -s '-screen 0 800x600x24' python - <<'PY'
-          import subprocess, sys, time, json
+          import subprocess, sys, time, json, re
           from pathlib import Path
           import pyautogui as mouse
           from PIL import Image
@@ -96,7 +96,7 @@ jobs:
               count = 0
               for row in range(3):
                   for col in range(3):
-                      region = image.crop((offset_x+190+80*col,offset_y+90+80*row,offset_x+250+80*col,offset_y+150+80*row))
+                      region = image.crop((offset_x+200+80*col,offset_y+100+80*row,offset_x+240+80*col,offset_y+140+80*row))
                       count += sum(min(pixel)>150 for pixel in region.getdata()) > 20
               return count
           records = []
@@ -116,6 +116,9 @@ jobs:
                               candidate = dict(line.split('=',1) for line in geometry.stdout.splitlines())
                               if candidate.get('WIDTH') == '600' and candidate.get('HEIGHT') == '400':
                                   values = candidate
+                                  window_info = subprocess.check_output(['xwininfo','-id',window],text=True)
+                                  values['X'] = re.search(r'Absolute upper-left X:\s*(-?\d+)',window_info)[1]
+                                  values['Y'] = re.search(r'Absolute upper-left Y:\s*(-?\d+)',window_info)[1]
                                   break
                           if values is None: time.sleep(.5)
                       (output/f'windows-{role}.txt').write_text(subprocess.run(['xwininfo','-root','-tree'],capture_output=True,text=True).stdout)
@@ -133,7 +136,7 @@ jobs:
                       while True:
                           image = capture(f'gui-{role}-moves.png')
                           marks = count_marks(image)
-                          if marks >= (2 if role == 'X' else 3): break
+                          if marks == (2 if role == 'X' else 3): break
                           assert time.monotonic() < deadline, (role,marks)
                           assert process.poll() is None
                           time.sleep(.5)
