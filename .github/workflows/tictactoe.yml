@@ -69,7 +69,7 @@ jobs:
       - name: Install original GUI runtime and X11 automation
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth scrot openbox xdotool
+          sudo apt-get install -y xvfb xauth scrot openbox xdotool x11-utils
           python -m pip install pygame==2.6.1 pyautogui==0.9.54 pillow==11.1.0
       - name: Original GUI player selection and real mouse moves
         working-directory: tictactoe
