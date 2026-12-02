@@ -69,13 +69,14 @@ jobs:
       - name: Install original GUI runtime and X11 automation
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth scrot
+          sudo apt-get install -y xvfb xauth scrot openbox xdotool
           python -m pip install pygame==2.6.1 pyautogui==0.9.54 pillow==11.1.0
       - name: Original GUI player selection and real mouse moves
         working-directory: tictactoe
         env:
           SDL_VIDEO_WINDOW_POS: 0,0
           SDL_AUDIODRIVER: dummy
+          SDL_VIDEODRIVER: x11
           XDG_SESSION_TYPE: x11
         run: |
           xvfb-run -a -s '-screen 0 800x600x24' python - <<'PY'
@@ -84,6 +85,9 @@ jobs:
           import pyautogui as mouse
           from PIL import Image
           output = Path('../results')
+          manager = subprocess.Popen(['openbox'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          time.sleep(1)
+          offset_x = offset_y = 0
           def capture(name):
               destination = output / name
               subprocess.run(['scrot', str(destination)],check=True)
@@ -92,7 +96,7 @@ jobs:
               count = 0
               for row in range(3):
                   for col in range(3):
-                      region = image.crop((190+80*col,90+80*row,250+80*col,150+80*row))
+                      region = image.crop((offset_x+190+80*col,offset_y+90+80*row,offset_x+250+80*col,offset_y+150+80*row))
                       count += sum(min(pixel)>150 for pixel in region.getdata()) > 20
               return count
           records = []
@@ -102,11 +106,16 @@ jobs:
                   try:
                       time.sleep(2)
                       assert process.poll() is None
-                      capture(f'gui-{role}-menu.png')
-                      mouse.moveTo(150 if role == 'X' else 450,225)
+                      window = subprocess.check_output(['xdotool','search','--pid',str(process.pid)],text=True).splitlines()[-1]
+                      geometry = subprocess.check_output(['xdotool','getwindowgeometry','--shell',window],text=True)
+                      values = dict(line.split('=',1) for line in geometry.splitlines())
+                      offset_x, offset_y = int(values['X']), int(values['Y'])
+                      menu = capture(f'gui-{role}-menu.png')
+                      assert sum(min(pixel)>150 for pixel in menu.getdata()) > 1000, 'Menu was not visible'
+                      mouse.moveTo(offset_x+(150 if role == 'X' else 450),offset_y+225)
                       mouse.mouseDown(); time.sleep(.15); mouse.mouseUp()
                       time.sleep(2)
-                      mouse.moveTo(300,200)
+                      mouse.moveTo(offset_x+300,offset_y+200)
                       mouse.mouseDown(); time.sleep(.15); mouse.mouseUp()
                       deadline = time.monotonic()+10
                       while True:
