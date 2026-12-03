@@ -1,0 +1,80 @@
+name: CS50AI Shopping
+on:
+  push:
+    branches: [edidada/shopping]
+  workflow_dispatch:
+jobs:
+  classifier:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install check50==3.5.1 lib50==3.2.3 numpy==2.2.6 pandas==2.2.3 scipy==1.15.3 scikit-learn==1.6.1
+      - name: Original checks and seeded original full-data CLI
+        working-directory: shopping
+        run: |
+          set -o pipefail
+          mkdir ../results
+          check50 --dev . --output json 2>&1 | tee ../results/check50.json
+          python -u -c "import numpy as np, runpy, sys; np.random.seed(1203); sys.argv=['shopping.py','shopping.csv']; runpy.run_path('shopping.py',run_name='__main__')" | tee ../results/cli.txt
+          python -m pip freeze > ../results/environment.txt
+      - name: Independent complete CSV and nearest-distance audit
+        working-directory: shopping
+        shell: python
+        run: |
+          import sys, csv, json, hashlib, tempfile
+          from pathlib import Path
+          import numpy as np
+          from sklearn.model_selection import train_test_split
+          from sklearn.metrics import confusion_matrix
+          sys.path.insert(0,str(Path.cwd()))
+          import shopping as solution
+          evidence, labels = solution.load_data('shopping.csv')
+          rows = list(csv.DictReader(Path('shopping.csv').open()))
+          assert len(rows) == len(evidence) == len(labels) == 12330
+          floats = {'Administrative_Duration','Informational_Duration','ProductRelated_Duration','BounceRates','ExitRates','PageValues','SpecialDay'}
+          months = ['Jan','Feb','Mar','Apr','May','June','Jul','Aug','Sep','Oct','Nov','Dec']
+          for raw,actual,label in zip(rows,evidence,labels):
+              expected = []
+              for key,value in raw.items():
+                  if key == 'Revenue': continue
+                  if key in floats: expected.append(float(value))
+                  elif key == 'Month': expected.append(months.index(value))
+                  elif key == 'VisitorType': expected.append(1 if value=='Returning_Visitor' else 0)
+                  elif key == 'Weekend': expected.append(1 if value=='TRUE' else 0)
+                  else: expected.append(int(value))
+              assert actual == expected and [type(x) for x in actual] == [type(x) for x in expected]
+              assert label == (1 if raw['Revenue']=='TRUE' else 0) and type(label) is int
+          with tempfile.TemporaryDirectory() as directory:
+              path = Path(directory)/'months.csv'
+              with path.open('w',newline='') as handle:
+                  writer=csv.DictWriter(handle,fieldnames=list(rows[0])); writer.writeheader()
+                  for month in months:
+                      row=rows[0].copy(); row['Month']=month; writer.writerow(row)
+              converted,_=solution.load_data(path)
+              assert [row[10] for row in converted] == list(range(12))
+          train_indices,test_indices = train_test_split(np.arange(len(labels)),test_size=.4,random_state=1203)
+          x,y = np.asarray(evidence),np.asarray(labels)
+          model=solution.train_model(x[train_indices].tolist(),y[train_indices].tolist())
+          assert model.n_neighbors == 1
+          predictions=model.predict(x[test_indices])
+          for index,predicted in zip(test_indices[:64],predictions[:64]):
+              distances=np.sum((x[train_indices]-x[index])**2,axis=1)
+              tied=np.isclose(distances,distances.min(),rtol=1e-10,atol=1e-10)
+              assert predicted in set(y[train_indices][tied])
+          matrix=confusion_matrix(y[test_indices],predictions,labels=[0,1])
+          tn,fp,fn,tp=map(int,matrix.ravel())
+          sensitivity,specificity=solution.evaluate(y[test_indices],predictions)
+          assert abs(sensitivity-tp/(tp+fn))<1e-12 and abs(specificity-tn/(tn+fp))<1e-12
+          result={'rows':len(rows),'features':17,'trainingRows':len(train_indices),'testRows':len(test_indices),'neighbors':1,'distanceQueries':64,'confusion':{'tn':tn,'fp':fp,'fn':fn,'tp':tp},'sensitivity':float(sensitivity),'specificity':float(specificity),'accuracy':float((tp+tn)/len(test_indices)),'csvSha256':hashlib.sha256(Path('shopping.csv').read_bytes()).hexdigest(),'status':'passed'}
+          Path('../results/independent.json').write_text(json.dumps(result,indent=2))
+          Path('../results/predictions.json').write_text(json.dumps({'testIndices':test_indices.tolist(),'labels':y[test_indices].tolist(),'predictions':predictions.tolist()}))
+          print(json.dumps(result))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shopping-results
+          path: results/
