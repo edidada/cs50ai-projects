@@ -42,6 +42,8 @@ jobs:
                   positions = [p for p in tree.treepositions() if isinstance(tree[p],Tree) and tree[p].label() == 'NP']
                   expected = [tree[p] for p in positions if not any(len(q)>len(p) and q[:len(p)]==p for q in positions)]
                   assert solution.np_chunk(tree) == expected
+          sentence = 'holmes smiled to himself and he lit the pipe'
+          assert list(solution.parser.parse(solution.preprocess(sentence)))
           generated = 0
           for adjectives in ['', 'red ', 'little red ', 'little moist red ']:
               for subject in ['holmes','my companion','she']:
