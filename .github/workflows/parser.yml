@@ -1,0 +1,66 @@
+name: CS50AI Parser
+on:
+  push:
+    branches: [edidada/parser]
+  workflow_dispatch:
+jobs:
+  parser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install nltk==3.9.2 check50==3.5.1 lib50==3.2.3
+      - run: python -m nltk.downloader punkt_tab
+      - name: Original checks and ten original command lines
+        working-directory: parser
+        run: |
+          set -o pipefail
+          mkdir ../results
+          check50 --dev . --output json 2>&1 | tee ../results/check50.json
+          for sentence in sentences/*.txt; do python parser.py "$sentence" > "../results/cli-$(basename "$sentence").txt"; done
+          python -m pip freeze > ../results/environment.txt
+      - name: Independent grammar and nested noun phrase audit
+        working-directory: parser
+        shell: python
+        run: |
+          import sys, json, itertools
+          from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()))
+          import parser as solution
+          from nltk import Tree
+          counts = {}
+          for path in sorted(Path('sentences').glob('*.txt')):
+              words = solution.preprocess(path.read_text())
+              trees = list(solution.parser.parse(words))
+              assert trees, path
+              counts[path.name] = len(trees)
+              for tree in trees:
+                  assert tree.leaves() == words
+                  positions = [p for p in tree.treepositions() if isinstance(tree[p],Tree) and tree[p].label() == 'NP']
+                  expected = [tree[p] for p in positions if not any(len(q)>len(p) and q[:len(p)]==p for q in positions)]
+                  assert solution.np_chunk(tree) == expected
+          generated = 0
+          for adjectives in ['', 'red ', 'little red ', 'little moist red ']:
+              for subject in ['holmes','my companion','she']:
+                  for ending in ['',' and he chuckled',' and lit his pipe']:
+                      sentence = subject + ' sat in the ' + adjectives + 'armchair' + ending
+                      assert list(solution.parser.parse(solution.preprocess(sentence))), sentence
+                      generated += 1
+          for sentence in ['armchair on the sat holmes','holmes sat in the the armchair','the smiled and he arrived thursday','holmes the sat','in the armchair']:
+              assert not list(solution.parser.parse(solution.preprocess(sentence))), sentence
+          assert solution.preprocess('HELLO, 28 ... abc123!') == ['hello','abc123']
+          fixtures = ['(S (NP (Det the) (N home)))','(S (NP (NP (N armchair)) (PP (P in) (NP (Det the) (N home)))))','(S (VP (V sat)))']
+          for raw in fixtures:
+              tree=Tree.fromstring(raw)
+              positions=[p for p in tree.treepositions() if isinstance(tree[p],Tree) and tree[p].label()=='NP']
+              expected=[tree[p] for p in positions if not any(q!=p and q[:len(p)]==p for q in positions)]
+              assert solution.np_chunk(tree)==expected
+          Path('../results/independent.json').write_text(json.dumps({'officialSentenceParseCounts':counts,'generatedValidSentences':generated,'invalidSentences':5,'nestedFixtures':len(fixtures),'status':'passed'},indent=2))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parser-results
+          path: results/
