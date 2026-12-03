@@ -63,9 +63,15 @@ jobs:
               accuracy=float((predictions.argmax(1)==np.asarray(labels)[test]).mean())
               assert abs(accuracy-metrics['accuracy'])<1e-6
               assert accuracy>.5
-              model.save('../results/'+name+'.keras')
+              saved='../results/'+name+'.keras'
+              model.save(saved)
+              restored=tf.keras.models.load_model(saved)
+              restored_predictions=restored.predict(x[test],verbose=0)
+              assert np.allclose(restored_predictions,predictions,atol=1e-6)
+              del restored
+
               np.savez_compressed('../results/'+name+'-predictions.npz',indices=test,labels=np.asarray(labels)[test],probabilities=predictions)
-              records[name]={'history':history.history,'test':metrics,'independentAccuracy':accuracy,'parameters':model.count_params()}
+              records[name]={'history':history.history,'test':metrics,'independentAccuracy':accuracy,'parameters':model.count_params(),'reloadPredictionsMatch':True,'modelSha256':hashlib.sha256(Path(saved).read_bytes()).hexdigest()}
               Path('../results/experiments.json').write_text(json.dumps({'rows':len(labels),'train':len(train),'test':len(test),'models':records},indent=2))
               del model;tf.keras.backend.clear_session();gc.collect()
       - name: Original full-data ten-epoch CLI and save
@@ -74,6 +80,23 @@ jobs:
           set -o pipefail
           python -u -c "import tensorflow as tf, runpy,sys;tf.keras.utils.set_random_seed(1203);sys.argv=['traffic.py','gtsrb','../results/cli-model.keras'];runpy.run_path('traffic.py',run_name='__main__')" | tee ../results/cli.txt
           python -m pip freeze > ../results/environment.txt
+      - name: Reload original CLI saved model
+        working-directory: traffic
+        shell: python
+        run: |
+          import sys,json,hashlib
+          from pathlib import Path
+          import numpy as np
+          import tensorflow as tf
+          sys.path.insert(0,str(Path.cwd()))
+          import traffic
+          images,labels=traffic.load_data('gtsrb')
+          model=tf.keras.models.load_model('../results/cli-model.keras')
+          probabilities=model.predict(np.asarray(images[:128]),verbose=0)
+          assert probabilities.shape==(128,43)
+          assert np.isfinite(probabilities).all()
+          assert np.allclose(probabilities.sum(1),1,atol=1e-5)
+          Path('../results/cli-reload.json').write_text(json.dumps({'rows':128,'outputClasses':43,'modelSha256':hashlib.sha256(Path('../results/cli-model.keras').read_bytes()).hexdigest(),'status':'passed'},indent=2))
       - uses: actions/upload-artifact@v4
         if: always()
         with:
